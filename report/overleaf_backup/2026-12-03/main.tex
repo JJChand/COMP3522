@@ -1,0 +1,695 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{placeins}
+\usepackage{amsmath}
+\usepackage{CJKutf8}
+\usepackage[hidelinks]{hyperref}
+\setcounter{tocdepth}{3}
+
+% Cover details can be updated as the report is developed.
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \includegraphics[width=0.88\textwidth]{hku-standard-logo-english.jpg}\par
+    \vspace{2.5cm}
+    {\large Department of Computer Science\par}
+    \vspace{0.6cm}
+    {\large COMP3522 Real-life Data Science\par}
+    \vspace{0.35cm}
+    {\large Group A1\par}
+    \vspace{1.45cm}
+    {\LARGE\bfseries Weather Forecast Performance in Hong Kong\par}
+    \vspace{0.3cm}
+    {\large An Exploratory Audit and Benchmark of HKO and GFS Forecasts\par}
+    \vspace{0.5cm}
+    {\large Final Report\par}
+    \vfill
+    \noindent
+    \begin{minipage}[b]{0.65\textwidth}
+    \raggedright\large
+    \begin{tabular}{@{}ll@{}}
+    Fong Shu Hung & 3036073077 \\
+    Li Hao Hua & 3036226698 \\
+    Liu Yichen & 3035944308 \\
+    Tang Tsuen Kei & 3036225620
+    \end{tabular}
+    \end{minipage}\hfill
+    \begin{minipage}[b]{0.3\textwidth}
+    \raggedleft\large November 2026
+    \end{minipage}
+\end{titlepage}
+
+\pagenumbering{roman}
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+Weather forecasts inform decisions made before the weather arrives, but their value depends on both their accuracy and how they change as new information becomes available. This report evaluates selected Hong Kong Observatory (HKO) public forecasts and develops a benchmark protocol for comparing forecasts with different formats and origins.
+
+Task 1 examines the accuracy and revision behaviour of archived HKO nine-day forecasts. Temperature and relative humidity (RH) are assessed against Headquarters observations, with a separate regional RH analysis based on a sampled station envelope. Significant-rain probability categories are compared with a multi-gauge rainfall proxy. The results generally show larger temperature and RH discrepancies at longer lead times. Many changed forecasts improve agreement with observations, though the outcome depends on the variable and, for RH, the scoring measure. Significant-rain categories distinguish lower from higher observed proxy risk, but some category frequencies fall below their published bands. Exploratory geographic comparisons suggest that forecast agreement also varies across locations.
+
+Task 2 addresses the difficulty of comparing products that differ in spatial support, timing and forecast format. The proposed protocol specifies a common target, observation, valid window and forecast-selection rule before scoring matched cases. Retrospective case studies compare HKO and the Global Forecast System (GFS) at Headquarters, using alternative grid-to-location mappings for temperature and rainfall. HKO shows lower temperature error across the tested leads, while the rainfall comparison does not establish a clear overall advantage. The cases illustrate how alignment and scoring choices shape comparisons; they do not validate the protocol for all forecast systems. Results remain conditional on the available observations and reconstruction methods, and historical forecast availability at a common decision time remains unverified.
+
+\clearpage
+\section*{Highlights of Our Work}
+\addcontentsline{toc}{section}{Highlights of Our Work}
+\begin{itemize}
+\item Evaluated the accuracy and revision behaviour of HKO's public forecasts, distinguishing Headquarters observations from a sampled regional relative-humidity reference.
+\item Investigated geographic and weather conditions, significant-rain probability and rainfall amounts, reporting both informative patterns and inconclusive findings.
+\item Developed a target-aligned forecast comparison protocol and applied it to retrospective HKO--GFS temperature and rainfall case studies, with availability and measurement limitations made explicit.
+\end{itemize}
+
+\clearpage
+\tableofcontents
+
+\clearpage
+\pagenumbering{arabic}
+\section{Introduction}
+\subsection{Background and Motivation}
+
+A weather forecast can shape decisions well before the weather arrives. Someone planning an outdoor event may choose a date using a forecast issued a week ahead, then revisit that decision as the day approaches. The Hong Kong Observatory's (HKO) nine-day forecast provides temperature and relative humidity ranges, together with categories for the probability of significant rain \cite{hko_api,hko_nineday}. For such decisions, users need to understand both how closely forecasts match subsequent conditions and how forecasts change as new information becomes available.
+
+Forecasting these conditions in Hong Kong is challenging. The city lies within the East Asian monsoon region and is influenced by tropical and extratropical weather systems. Its hills, coastline and urban development also contribute to local variations in weather \cite{hko_nwp}. Forecasters consult observations and guidance from several models when preparing forecasts \cite{hko_formulation}. The resulting public forecast is therefore a product in its own right: its performance cannot be inferred from the output of a single model.
+
+The question of forecast accuracy has attracted public scrutiny. At the 2024--25 Legislative Council estimates examination, a legislator asked why HKO's stated 91\% accuracy differed from the 78\% perceived by the public. HKO explained that the former was its objective verification of the 2023 Local Weather Forecast, whereas the latter was an average from public opinion surveys during 2019--2023 \cite{hko_legco2024}. These figures use different measures and periods, and the objective figure concerns the Local Weather Forecast. Neither directly answers how closely a particular nine-day forecast matched observations at a given lead time.
+
+Comparing HKO's public product with another forecast system can place its errors in a wider context. Such a comparison is useful only if the forecasts answer the same question: a gridded model value, a human-adjusted public forecast and a station observation may differ in location, timing and meaning. Global frameworks such as WeatherBench 2 provide a model for reproducible comparisons, but their global grid evaluation does not by itself resolve Hong Kong station alignment \cite{weatherbench2}. A local benchmark must therefore specify the common target and account for these differences before comparing errors. The aim is to make the comparison transparent and extensible, rather than to infer an agency-wide ranking from unmatched products \cite{project_benchmark}.
+
+A further question concerns updates. A forecast is an estimate of a specified weather quantity for a defined location and valid period. In this report, \emph{reliability} in the assignment's sense refers to the stability of successive forecasts for the same target day; we call this \emph{revision stability} to distinguish it from probabilistic reliability, or calibration. \emph{Validity} refers to agreement between a forecast and its observation. A change is not necessarily a failure: a revision can move a forecast closer to the outcome, while an unchanged forecast can remain inaccurate. We therefore examine revision size and revision effectiveness separately.
+
+\subsection{Research Questions and Scope}
+
+Using archived Hong Kong Observatory (HKO) nine-day forecasts for target dates in 2022–2025, we ask how large temperature and relative humidity (RH) errors are at HKO Headquarters and how they vary across lead days 1–9. We compare forecast daily temperature extrema and RH endpoints with the corresponding station observations, using provisional daily reports for RH. In a separate regional analysis, we ask how closely forecast RH ranges match the observed range across 26 stations on 89 complete days in 2025 and whether leads 1–3 show smaller discrepancies than leads 7–9 under three scoring methods.
+
+For successive bulletins covering the same target date, we ask how large forecast revisions are and whether they shrink as the target day approaches. We also ask how often a changed maximum-temperature forecast reduces absolute error and how regional RH revision assessments depend on the scoring method. We examine exploratory geographic differences in forecast errors and compare errors and revisions between tropical cyclone warning and non-warning days.
+
+For the Probability of Significant Rain (PSR), we ask how often the event occurs in each forecast category and how those frequencies compare with HKO’s published probability bands. We use an area-weighted daily rainfall total of at least 10 mm across 22 gauges as a proxy for HKO’s territory-wide event.
+
+Finally, we ask how HKO’s public forecasts and NOAA’s Global Forecast System (GFS) can be compared using the same observations. We specify the forecast variable, observation site, Hong Kong local-day window, grid-to-station mapping and forecast selection rule, then apply the benchmark to daily temperature extrema and rainfall at HKO Headquarters in 2025. The temperature comparison uses reconstructed GFS extrema, while the rainfall comparison uses daily totals assembled from forecasts with different issue times and horizons. Both comparisons are retrospective, and historical availability at a common cutoff remains unverified.
+
+\subsection{Report Structure}
+
+The report follows the investigation from data to interpretation. We first examine the available forecasts and observations, then define compatible verification targets and assess HKO's errors and revisions. These analyses show why the reference, location and score matter. We then use those lessons to design a comparison protocol and test it with HKO and GFS case studies. The discussion brings the findings and their limits together.
+
+\clearpage
+\section{Methodology}
+\subsection{Data Preparation and Common Evaluation Design}
+
+\subsubsection{Data Sources and Alignment}
+The study combines forecast products, weather observations and geographic context. Each source has a different role and coverage; the periods below do not imply that every field or station is complete throughout the study.
+
+\paragraph{HKO forecasts.} The main Task 1 source is the archived HKO nine-day forecast, retrieved from the DATA.GOV.HK historical archive for target dates in 2022--2025. Successive releases supply maximum and minimum temperature, relative humidity (RH) and probability of significant rain (PSR), allowing both forecast--observation and revision analyses. A separate HKO gridded rainfall nowcast provides short-range numerical precipitation near Headquarters for the 2025 daily workflow. It is a different product from nine-day PSR \cite{project_findings,project_rain,hko_archive}.
+
+\paragraph{Observations and contextual data.} HKO Headquarters daily temperature extrema and provisional daily-report RH endpoints serve as point references. Regional station RH readings support the 26-station sampled envelope, while daily rainfall from 22 gauges supports an area-weighted significant-rain proxy. The numerical rainfall workflow uses the Headquarters gauge. Geographic analyses combine station coordinates and observations with coastline, land-use and terrain data. The supplementary variable-selection study uses daily temperature, RH, rainfall, cloud, wind and sunshine observations from the specified stations. These are observation proxies with differing coverage and measurement meanings, not interchangeable territory-wide truth \cite{project_findings,project_rh,project_psr,project_geography_report,project_selection}.
+
+\paragraph{External forecast sources.} NOAA's Global Forecast System (GFS) archive supplies gridded temperature and precipitation for the 2025 Headquarters case studies; a separate exploratory pressure analysis also used GFS. ECMWF's Integrated Forecasting System (IFS) was investigated as a candidate source, including a bounded Open-Meteo access probe. It was not included in the completed HKO--GFS score comparison. Other providers were considered for feasibility, but their inclusion requires separate archive, target and availability checks. Thus, the empirical benchmark cases in this report focus on HKO and GFS \cite{project_benchmark,noaa_gfs,ecmwf_open,project_sources}.
+
+Forecasts are matched to Hong Kong calendar dates. Calendar lead is the issue-date to target-date difference; the nine-day analysis uses leads one to nine and excludes same-day forecasts. Issue, archive capture, retrieval and valid time have different meanings. The case studies' selection rules and observation coverage are reported separately \cite{project_findings}.
+
+Table~\ref{tab:source_roles} summarises the main inputs and their roles. A forecast product and an observation are kept distinct even when they describe the same variable.
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{p{0.23\textwidth}p{0.27\textwidth}p{0.38\textwidth}}
+\hline
+Source & Relevant fields & Role and scope \\
+\hline
+HKO nine-day forecast archive & Issue and target dates; temperature, RH and PSR & Task 1 forecasts and revisions for 2022--2025; temperature case-study product. \\
+HKO Headquarters daily observations & Daily temperature extrema, RH endpoints and rainfall & Point references; RH reports are provisional. \\
+Regional HKO stations and gauges & Subdaily RH readings; daily rainfall & Sampled RH envelope and 22-gauge significant-rain proxy. \\
+HKO gridded rainfall nowcast & Short-window rainfall accumulations & Separate 2025 Headquarters-area rainfall workflow. \\
+NOAA GFS archive & Gridded temperature and precipitation; model cycle & 2025 Headquarters benchmark case studies; actual historical availability remains unverified. \\
+Station metadata and geographic layers & Coordinates, elevation, coastline, land use and terrain & Exploratory station grouping and interpretation. \\
+ECMWF IFS / Open-Meteo & Candidate forecast fields and access & Feasibility investigation only; not scored in the HKO--GFS case studies. \\
+\hline
+\end{tabular}
+\caption{Principal data sources and roles. A station observation, regional proxy and gridded product have different spatial meanings. See the source descriptions above for coverage and references.}
+\label{tab:source_roles}
+\end{table}
+\FloatBarrier
+
+\clearpage
+\suppressfloats[t]
+\subsubsection{Data Cleaning and Reconstruction}
+Table~\ref{tab:cleaning_rules} lists the quality checks, inclusion rules and retained sample for each principal analysis input. Original records were preserved so that the selection of cases could be audited.
+
+\begin{table}[!ht]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.16}
+\begin{tabular}{@{}p{0.20\textwidth}p{0.49\textwidth}p{0.24\textwidth}@{}}
+\hline
+\textbf{Dataset} & \textbf{Quality checks and inclusion rules} & \textbf{Retained sample} \\
+\hline
+\raggedright HKO nine-day forecasts &
+\raggedright Collapse identical forecast payloads for the same issue time and target date. Hold conflicting records for inspection before analysis and retain distinct issues for revision analysis \cite{project_cleaning}. &
+\raggedright 50,783 of 50,792 forecast-day rows after removing nine duplicates.\tabularnewline
+\hline
+\raggedright Headquarters daily temperature &
+\raggedright Keep numeric daily maxima and minima with source completeness flag \texttt{C}. Match on the Hong Kong observation date \cite{project_temp_accuracy}. &
+\raggedright 1,461 dates per variable, 2022--2025.\tabularnewline
+\hline
+\raggedright Headquarters daily RH &
+\raggedright Check the observation date, the 0--100\% range and minimum--maximum order. Match on the observation date. The reports remain provisional \cite{project_rh}. &
+\raggedright 1,461 eligible dates, 2022--2025.\tabularnewline
+\hline
+\raggedright Regional RH observations &
+\raggedright Check station, timestamp and RH range. Keep the latest capture per station and timestamp. Require 144 unique numeric readings at nominal ten-minute intervals per day at each of the 26 stations \cite{project_rh}. &
+\raggedright 89 complete-panel days in 2025.\tabularnewline
+\hline
+\raggedright Rain gauges for the significant-rain proxy &
+\raggedright Verify station IDs and area weights. Require all 22 gauges to have complete numeric or Trace readings. Treat Trace as $[0,0.05)$~mm and exclude dates where that range changes the 10~mm event classification \cite{project_psr}. &
+\raggedright 1,254 eligible dates yielding 11,249 forecast cases, 2022--2025.\tabularnewline
+\hline
+\raggedright HKO gridded rainfall nowcasts &
+\raggedright Use the grid cell near Headquarters (22.304$^\circ$N, 114.182$^\circ$E). Assemble the selected short windows into a Hong Kong day and require full coverage for a daily composite \cite{project_rain,project_rain_findings}. &
+\raggedright 360 of 365 forecast days had full coverage in 2025.\tabularnewline
+\hline
+\raggedright HKO--GFS temperature benchmark &
+\raggedright Map GFS to Headquarters using the nearest grid point or four-cell bilinear interpolation. Require both day boundaries to be bracketed by model outputs. Reconstruct extrema after spatial alignment and match both forecasts to the same observation \cite{project_temperature}. &
+\raggedright 365 target dates across seven leads, giving 2,555 matched cases per variable in 2025.\tabularnewline
+\hline
+\raggedright HKO--GFS rainfall benchmark &
+\raggedright Difference GFS accumulations within each run and assemble non-overlapping windows. Require complete daily forecasts from both workflows and a numeric Headquarters gauge total \cite{project_benchmark_rainfall}. &
+\raggedright 308 matched numeric days in 2025.\tabularnewline
+\hline
+\end{tabular}
+\caption{Cleaning, inclusion and retained sample for the principal datasets. A target date can contribute multiple forecast cases across leads.}
+\label{tab:cleaning_rules}
+\end{table}
+\FloatBarrier
+
+The valid day runs from midnight to the following midnight in Hong Kong time. Forecast selection uses the cutoff specified for each product. Model initialization time alone does not establish historical availability. For numerical rainfall, Trace days are handled separately using bounds. The primary analysis retains unusual numeric totals and examines their influence separately \cite{project_temperature,project_rain_findings,project_benchmark_rainfall}.
+
+For geographic analysis, station observations were matched to documented coordinates and ground heights before deriving coastal distance, land-use and terrain measures. Coverage and grouping varied by factor. The variable-selection analysis used a common panel of quality-controlled daily observations without imputation and checked alternative treatments of Trace rainfall \cite{project_geography_report,project_geography_rh,project_selection}.
+
+\subsubsection{Exploration and Study Decisions}
+\paragraph{Task 1: Forecast and observation exploration.} The data audit exposed choices that govern scoring. Forecast snapshots contained duplicate rows as well as distinct releases for the same target. Collapsing identical payloads while retaining distinct issues avoids counting repeated captures as revisions. Conflicting records are held for inspection, and missing values are not replaced with plausible-looking forecasts \cite{project_cleaning}.
+
+Station coverage created a second choice. RH observations were available unevenly across stations and dates, so the regional comparison uses a fixed station panel on dates with complete nominal sampling. This makes the reference consistent across leads, but narrows the dates represented. A separate Headquarters comparison answers a point-reference question. The regional envelope is a sampled proxy, not an official territorial truth \cite{project_rh}.
+
+Exploration also revealed that the answer can depend on representation. The public RH forecast is a range, whereas PSR is a probability category and grid rainfall is an accumulation. The original RH analysis used Hausdorff distance; later sensitivity checks added two interval losses. PSR is assessed against an explicitly defined rainfall event, while numerical rainfall is reconstructed separately. These are different targets rather than interchangeable measures of rain or humidity. In the geographic analysis, overlapping station characteristics motivate adjusted and alternative-group comparisons. The results of these checks inform the interpretation rather than establishing causal effects \cite{project_rh,project_psr,project_rain,project_geography_report}.
+
+The exploratory variable-selection experiments assess what the chosen families can represent in same-day observations. Their temporal evaluation and sensitivity checks make the scope decision inspectable, but do not turn them into forecast-accuracy tests. The 2025 data had already been used in project exploration and are not an untouched test set for the entire study \cite{project_selection}.
+
+\paragraph{Task 2: Cross-product comparability.} The benchmark investigation considered how a public forecast and gridded model output could be compared against the same observation. Differences in spatial support, valid windows and historical availability informed the alignment and selection rules described in Task 2 \cite{project_benchmark,project_temperature}.
+
+\subsubsection{Data Management and Collaboration}
+PostgreSQL serves as an intermediate structured store for forecast, observation and selected derived tables. Data are imported or corrected through controlled operations and queried for analysis; particular analyses use read-only queries. Raw snapshots and derived outputs remain separate. Scripts, methods, aggregate outputs and figures are organised in the project GitHub repository to support collaboration and review. Not all raw data, credentials or intermediate records are published, so each analysis's documentation defines its reproducibility boundary \cite{project_database,project_findings}.
+
+The reference must represent the quantity being evaluated. The point-reference analysis compares daily temperature extrema and RH endpoints with Headquarters observations. The RH daily reports passed date and range checks but remain provisional. A separate analysis constructs a regional RH envelope from a fixed station network. Neither a point observation nor that envelope is assumed to be perfect territory-wide truth.
+
+\subsubsection{Variable Selection}
+\paragraph{Task 1: Selection and representation.} The initial choice was guided by meteorological theory and the available forecast products. Temperature and pressure help describe the atmospheric state, while moisture and atmospheric lift contribute to cloud and rain formation. For example, low-pressure convergence can encourage rising air and condensation, but pressure alone does not determine whether or how much rain falls \cite{hko_pressure,hko_rain_mechanisms}. Temperature, RH and rainfall therefore describe related but distinct aspects of the weather. Their physical connections motivate investigating shared information, not assuming that one variable can fully replace another. In Hong Kong, Li et al. examined rainfall together with convergence, vertical motion and land--sea thermal contrast, illustrating the interaction of local and regional processes \cite{li_lau_lee_2018}.
+
+Pressure was a candidate because it helps describe circulation. The documented nine-day forecast fields do not include a daily pressure forecast, so it was not retained as a direct HKO nine-day forecast target. We instead selected temperature, RH and significant-rain probability from the public product; the separate numerical rainfall case uses a different HKO grid product. This availability-based choice does not imply pressure is unimportant, nor that these three families are the only important variables \cite{hko_api,project_selection}.
+
+To assess this choice from the data, the supplementary analysis uses daily observations from five families: temperature, RH, rainfall, wind and weather. Cloud amount and sunshine are limited weather proxies; airport mean wind does not capture direction or gusts. Across 2022--2025, the frozen panel has 1,458 common quality-controlled dates. Eight outcomes are reconstructed in turn, with the entire outcome family excluded from its predictors. Each model includes an intercept and two annual Fourier harmonics. Expanding earlier-year training is followed by 2023, 2024 or 2025 evaluation, with a seven-calendar-day gap; preprocessing is fitted on training data only \cite{project_selection,project_five_family}.
+
+Three methods provide different selection perspectives. First, HAC-robust joint F-type tests assess each eligible family conditional on the other variables and seasonality. Benjamini--Hochberg correction is applied across the relevant family tests; groups with lag-7 adjusted $q<0.05$ enter the F-selected OLS model, with a seasonal-only model if none is selected. Second, LASSO standardises seasonal residuals and penalises coefficients. Its penalty is selected using three chronological inner folds and the one-standard-error rule. It selects individual channels; a family is marked selected if at least one channel has a nonzero coefficient. Third, Bayesian model averaging compares grouped predictor subsets using a $g$-prior and an estimated AR(1) residual structure. Posterior inclusion probabilities are conditional on that estimated correlation and the chosen priors. Prior and serial-dependence sensitivities are examined \cite{project_five_family}.
+
+The follow-up uses a fixed OLS comparison rather than F-filtering to isolate the predictor-set question. Both scopes retain seasonal terms: one uses temperature, RH and rainfall, while the broader eligible set additionally supplies other families, excluding the entire outcome family. Later-year mean squared error is compared with a seasonal-only baseline; paired seven- and fourteen-day block intervals compare the two scopes. LASSO and Bayesian versions provide sensitivity analyses. The results test partial same-day observation-information coverage, not operational forecast skill, causal importance, equivalence or whether these three variables guarantee a fair comparison \cite{project_selection}.
+
+\paragraph{Task 2: Variables for the benchmark cases.} The case studies focus on daily maximum and minimum temperature and numerical rainfall, for which the selected HKO and GFS products can be matched to Headquarters observations. The rainfall workflow uses the separate HKO grid product; it is not a direct numerical interpretation of PSR. RH is included in Task 1 but is not scored in the completed HKO--GFS cases. Common targets and availability still require verification for each additional product \cite{project_benchmark,project_temperature,project_benchmark_rainfall}.
+
+\subsubsection{Common Evaluation Measures}
+For continuous variables, error is forecast minus observation. Mean absolute error (MAE) describes average error magnitude, root mean squared error (RMSE) gives more weight to large errors, and mean error measures signed bias. Comparisons with seasonal climatology or a persistence reference use matched cases. The primary temperature persistence proxy uses the Headquarters observation from two calendar days before the issue date; a one-day lag is a sensitivity. Where historical publication times are unverified, persistence is a retrospective reference rather than a demonstrated operational baseline \cite{project_findings}.
+
+A revision compares forecasts for the same target and variable. Revision magnitude measures the size of the change. We assess its effect on accuracy using
+\[
+\mathrm{RevisionGain}=L(\text{old forecast},\text{observation})
+-L(\text{new forecast},\text{observation}).
+\]
+A positive value indicates that the update reduced loss. We state whether unchanged pairs are included. Where uncertainty is estimated, paired calendar-day block bootstrap intervals retain forecasts for the same day together; the block design and coverage are reported for each analysis \cite{project_findings,project_rh}.
+
+\subsection{Task 1(a): Forecast Stability and Accuracy}
+
+\subsubsection{Temperature}
+We compare daily maximum and minimum forecasts with the corresponding Headquarters extrema. Errors are summarised by lead alongside matched seasonal and persistence references. An additional descriptive analysis summarises Headquarters maximum-temperature and RH endpoint MAE by season and year. For a fixed target day, successive forecast versions are compared in magnitude, direction and subsequent error reduction. Differences across calendar years, forecast horizons and successive revisions answer distinct questions \cite{project_findings}.
+
+\subsubsection{Relative Humidity}
+The Headquarters analysis compares forecast RH endpoints with provisional daily-report endpoints. The regional analysis uses 2025 readings from 26 fixed stations. Each station-day requires 144 numeric nominal ten-minute slots. The lowest sampled minimum and highest sampled maximum across the panel form a regional reference envelope. Complete panel coverage yields 89 dates and 801 date--lead cases \cite{project_rh}.
+
+The regional comparison treats the general public RH range as comparable with the sampled station-network envelope. It also relies on the station network providing useful geographical coverage and on sampled readings capturing the daily range adequately. These are working assumptions, not established facts: stations are not proven evenly representative, humidity can fluctuate between readings, and the envelope is not verified official territory-wide truth. The results are conditional on this panel and its complete dates \cite{project_rh}.
+
+For forecast interval $F=[L_F,U_F]$ and reference $O=[L_O,U_O]$, the original analysis uses Hausdorff distance, the larger endpoint discrepancy:
+\[
+d_H(F,O)=\max\bigl(|L_F-L_O|,\ |U_F-U_O|\bigr).
+\]
+We subsequently added two metrics to test sensitivity to the choice of loss:
+\[
+d_{\mathrm{mean}}(F,O)=\frac{|L_F-L_O|+|U_F-U_O|}{2},
+\qquad
+d_{\mathrm{IoU}}(F,O)=1-\frac{|F\cap O|}{|F\cup O|}.
+\]
+Mean endpoint error averages the two absolute endpoint differences; $1-\mathrm{IoU}$ measures lack of interval overlap. Both endpoint metrics are in percentage points, whereas overlap loss is dimensionless. Identical zero-width intervals have IoU one; other zero-length intersections have IoU zero. Disjoint intervals all have overlap loss one, regardless of their separation. The latter two metrics supplement, rather than replace, the original Hausdorff analysis. Accuracy and revisions are compared on identical cases, using adjacent-bulletin and daily-latest pairing rules \cite{project_rh}.
+
+\subsubsection{Rainfall and Significant-Rain Probability}
+For PSR, a daily research proxy uses an area-weighted rainfall average from 22 gauges. A proxy event occurs when the average reaches 10 mm. The primary analysis requires the fixed panel to be complete. Trace rainfall is bounded, and dates whose classification depends on that uncertainty are excluded. We compare observed proxy-event frequencies with published PSR bands; unweighted station averages and Headquarters rainfall provide sensitivity references \cite{project_psr}.
+
+To assess binary event decisions, we convert the five ordered PSR categories into an event forecast using three separate threshold rules: Medium or above, Medium High or above, and High only. For example, under the Medium High rule, Medium High and High are positive forecasts, while Low, Medium Low and Medium are negative forecasts. Each forecast is compared with the observed 22-gauge proxy event on the same target day. A negative event means the proxy did not reach 10 mm; it does not necessarily mean no rain fell. Each rule produces true positives, false positives, false negatives and true negatives. We report the hit rate, $TP/(TP+FN)$, false alarm ratio, $FP/(TP+FP)$, and false positive rate, $FP/(FP+TN)$ \cite{project_psr}.
+
+The categories remain probability bands, not official point probabilities. These decision thresholds are category rules, not claims that every Medium forecast has probability at least 50\%. Brier scores using category midpoints are labelled as assumed codings and accompanied by sensitivity or compatible score bounds. PSR addresses the probability of a territory-level event. To evaluate the predicted amount of rainfall as well, we separately reconstruct a numerical daily total from HKO's short-range grid nowcasts near Headquarters and compare it with the Headquarters gauge. This is a different product and target, not nine-day PSR verification \cite{project_psr,project_rain}.
+
+\subsubsection{Numerical Grid Rainfall Reconstruction}\label{sec:grid_reconstruction}
+For 2025, we select the grid near Headquarters from archived short-range nowcasts, issued for the following two hours in half-hour accumulations. For each segment, an eligible capture must precede the native window start; the latest eligible issue is selected. Non-overlapping contributions are combined into midnight-to-midnight HKT totals. When a half-hour interval is split, the allocation assumes uniform rainfall within that interval. We compare complete reconstructed days with the Headquarters gauge. Trace observations are bounded separately and missing segments are not filled. The resulting daily composite mixes horizons and is a spatial proxy, not fixed-lead accuracy \cite{project_rain}.
+
+\subsection{Task 1(b): Factors Associated with Forecast Performance}
+
+\subsubsection{Geographic Factors}
+\textbf{Coastal distance.} We use station coordinates and ground heights from the HKO station register. Coastal distance is the shortest distance from each station to the Lands Department's 1:50,000 coastline, calculated in the Hong Kong 1980 grid. The study defines near-coast as at most 0.5 km, transition as more than 0.5 to 2 km, and inland as more than 2 km. These are research thresholds rather than official climate zones \cite{project_geography_report,hko_stations,lands_coast}.
+
+\textbf{Urbanisation.} Surrounding development is estimated as the fraction of valid land pixels in a 500 m station buffer assigned to selected developed land uses. Low, mixed and high groups are below 20\%, 20--below 50\%, and at least 50\%, respectively. The RH pilot uses the Planning Department's 2022 Land Utilization raster, excluding the broad government, institution and community (GIC) class from its primary numerator; a 1 km buffer and inclusion of GIC are sensitivities. Temperature and local rainfall use the 2023 raster with a restricted definition that includes GIC, and a broader definition adding recreation, construction or vacant land and other uses. These are distinct land-use proxies, not direct measures of building density or impervious surface \cite{project_geography_report,project_geography_rh,pland_landuse}.
+
+\textbf{Elevation.} Elevation uses station ground height. Temperature and local rainfall analyses consider groups below 300 m, 300--below 700 m, and at least 700 m; a separate coastal sensitivity restricts the 2025 temperature comparison to stations below 200 m. The 2025 RH sample with reconstructable intervals lacks observations from high-elevation stations. It therefore cannot be divided into all three elevation groups, and no RH elevation comparison is concluded \cite{project_geography_report,project_geography_rh}.
+
+\textbf{Terrain.} Terrain classes are derived from the Lands Department 5 m digital terrain model. For temperature and local rainfall, a 25 m centre estimate, 50 m slope and 500 m topographic-position index distinguish valley, ridge, relatively flat and slope sites. The index compares centre height with the surrounding mean relative to local variability; valleys have an index at or below $-1$ and ridges above $+1$; remaining sites are split at a $5^\circ$ slope. The RH terrain analysis uses a separate local-relief rule at 300 m, with 500 m sensitivity: low-relief sites have a local 90th-to-10th percentile height range at most 20 m and slope below $5^\circ$; other sites are classified using relative height and slope, with ambiguous cases retained separately. These classes are research proxies, not official terrain boundaries; vegetation and structures can affect the terrain model \cite{project_geography_report,project_geography_rh,lands_dtm}.
+
+The temperature analysis compares a common public forecast with station observations, not separate station-specific HKO forecasts. Temperature station-group contrasts compare each cross-group station pair on its own common dates, then weight the pairs equally. RH compares station interval discrepancies on common dates, weighting stations equally within groups; its main geographic analysis covers 24 stations, 89 days and leads 1--9. For the local rainfall amount analysis, a research-derived proxy maps each PSR category and lead to the median station rainfall estimated from 2022--2024 training observations. Its 2025 day-3 absolute errors are compared across station groups; Trace amounts are excluded. This is not a native HKO local numerical forecast or the Headquarters grid replay. For the 2025 coastal temperature sensitivity, station--Headquarters offsets are estimated from 2022--2024 and then applied to later cases. Date-block intervals describe uncertainty conditional on the selected stations. Local discrepancy can reflect both forecast error relative to Headquarters and genuine station--Headquarters weather differences; signed-error components cannot be added as MAEs or interpreted as causal effects \cite{project_geography_report}.
+
+\subsubsection{Weather Conditions}
+A tropical cyclone warning day is a Hong Kong calendar date in 2022--2025 that overlaps any interval when HKO Tropical Cyclone Warning Signal No.~1 or higher was in force. We used the issue and cancellation times in HKO's annual reports \cite{hko_tc_annual}. Of 105 warning days, 103 fell in summer (June--August) or autumn (September--November). The two spring days were too few for a seasonal comparison.
+
+For the nine-day product, we kept the latest archived bulletin per issue day and target date at leads 1--9. We compared groups within season and lead, then weighted the strata by their warning-case counts. We scored Headquarters temperature by MAE, Headquarters RH ranges by mean Hausdorff distance, and PSR against the 22-gauge event proxy using the midpoint Brier score and the \emph{Medium High}-or-higher alarm rule. Revisions use successive issue days. The separate 2025 near-Headquarters grid rainfall comparison uses complete daily composites and numeric gauge totals \cite{project_psr,project_rain_findings}.
+
+We used 2,000 seven-day calendar-block resamples for 95\% intervals. Sensitivity checks matched within year, month and lead, or classified target days by whether an HKO best-track fix lay within 800~km of Headquarters \cite{hko_tc_besttrack}. Warning status and storm distance are measured retrospectively on the target date. Separate weather-condition comparisons use Headquarters rainfall of at least 10~mm, day-to-day changes of at least $2^\circ$C and high spatial spread \cite{project_findings}.
+
+The factor analyses report their comparison groups, coverage and uncertainty. Results are associations: correlated conditions, station characteristics and missing observations remain possible alternative explanations. Temporal holdout checks do not alone establish causality or operational predictive skill \cite{project_findings}.
+
+\subsection{Task 2(a): Benchmark Design}
+
+Figure~\ref{fig:benchmark_protocol} summarises the procedure. The target and comparison question determine the alignment and case-selection rules; evaluation follows only after these choices are documented.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.82\textwidth,height=0.72\textheight,keepaspectratio]{benchmark_flow_vertical_v2.png}
+\caption{Benchmark workflow, from defining a common verification target to reporting coverage and uncertainty. The 2025 Headquarters case is an illustration; unresolved historical availability limits its interpretation \cite{project_benchmark}.}
+\label{fig:benchmark_protocol}
+\end{figure}
+
+\subsubsection{Defining a Comparable Target}
+The benchmark begins by specifying each product, variable, units, spatial reference, valid window and observation. Human-adjusted public forecasts and raw model outputs may be compared as products when they can be mapped to the same target. A location-specific estimate is used where available; otherwise, a nearest grid point or interpolation from surrounding points can estimate the reference location. Grid coordinates, measurement height and elevation differences are documented. Interpolation does not eliminate station--grid differences, and an area target requires an appropriate area reference \cite{project_benchmark}.
+
+For the present case studies, the common reference is HKO Headquarters and the period is 2025. Daily maximum and minimum near-surface temperatures and daily rainfall totals are considered separately. Units are standardised, and the Hong Kong day is defined as $[00{:}00,\text{ next }00{:}00)$ HKT. A sampled temperature series yields an extrema proxy; cumulative rainfall must be differenced within a consistent accumulation period. Numerical output is converted to an event only after fixing its threshold and semantics. These choices illustrate the framework rather than requiring every future study to use Headquarters or 2025 \cite{project_benchmark}.
+
+A fixed-lead comparison, a common available-time cutoff and an updating daily workflow answer different questions. We record the selection rule and forecast age rather than assuming a shared target date means equal lead or availability. Numerical and probability outputs require measures suited to their meanings \cite{project_benchmark}.
+
+\subsubsection{Fairness and Evaluation}
+The framework can accommodate additional products when target definitions, provenance and selection rules are documented. Its generality depends on successful alignment. Products are scored against the same reference on common cases, with each product's coverage reported separately. MAE is the primary continuous measure; RMSE supplements it by placing greater weight on large errors. Bias can also be reported separately by variable and lead; the case-study results below focus on selected MAE and RMSE comparisons. Paired loss differences and calendar-block confidence intervals describe uncertainty where case-level data permit. An interval crossing zero indicates an uncertain difference, not equivalence \cite{project_benchmark}.
+
+For cross-product revision comparison, the protocol calls for the same valid target and scheduled opportunities. Reporting precision and update frequency affect recorded changes, so revision rate, magnitude and effectiveness must be considered separately. The 2025 temperature case study applies these measures to HKO and GFS; it does not establish common historical availability or equal forecast age \cite{project_temperature}. As a proposed rule, forecast missingness of 30\% or more precludes a full-year superiority claim. The threshold is neither official nor validated, and lower missingness alone does not establish comparability. Seasonal and extreme-event coverage must also be inspected; alternative thresholds would need validation before this proposal could serve as a general rule \cite{project_benchmark}.
+
+\subsection{Task 2(b): HKO and GFS Case Studies}
+
+\subsubsection{Daily Temperature Comparison}
+For 2025 target days and calendar leads one to seven, HKO and GFS are compared with Headquarters observations over midnight-to-midnight Hong Kong days. GFS temperatures are mapped to Headquarters using the nearest grid point and bilinear interpolation from four points. Daily extrema are extracted from a reconstructed three-hourly trajectory, which may miss extremes between outputs \cite{project_temperature}.
+
+The retrospective scenario selects GFS 00 UTC runs and HKO forecasts under a 14:00 HKT selection rule. Forecast ages differ, and historical availability at the cutoff is unverified. Scores, paired differences, block-bootstrap intervals and coverage therefore describe this reconstructed scenario, not a common-availability operational contest \cite{project_temperature}.
+
+For the same target date, the temperature revision analysis compares successive daily vintages from lead~7 to lead~1. It uses the common opportunities for HKO, nearest-grid GFS and bilinear GFS, including unchanged forecasts when calculating mean RevisionGain. HKO publishes integer temperatures while the GFS estimates retain decimals. We therefore report changes of at least $1^\circ$C as well as raw change rates, and compare paired gains with calendar-block intervals. Changed-only improvement percentages use different conditional samples for each product and are not direct paired comparisons \cite{project_temperature}.
+
+For the seasonal extension, the 365 common temperature target dates are grouped into meteorological seasons: December--February, March--May, June--August and September--November. We calculate the paired GFS-minus-HKO MAE gap for each season and lead and also average across the seven leads. A positive gap indicates lower HKO MAE. Uncertainty is estimated using 2,000 paired circular seven-day calendar-block resamples, retaining all leads and products for a sampled date; 14-day blocks provide a sensitivity check. The intervals are pointwise. To explore the maximum-temperature gap, we decompose absolute error into below- and above-observation contributions and fit a date-level regression using observed mean cloud cover, absolute day-to-day change in observed maxima and season indicators. The regression averages the seven leads for each target date and describes associations within this verification sample \cite{project_task2_season}.
+
+\subsubsection{Daily Rainfall Workflow}
+A separate 2025 experiment compares daily totals from successive short-range forecasts with the Headquarters gauge. GFS accumulations are differenced within the same run and combined over non-overlapping windows. Different HKO and GFS selection policies yield a retrospective workflow comparison, not equal-lead or common-availability scores. Numeric gauge days support exact-loss comparisons; Trace is bounded in sensitivity analysis \cite{project_benchmark}.
+
+For rainfall, the same seasonal grouping is applied to the 308 shared numeric gauge days with complete daily composites. Seasonal MAE and RMSE and paired seven-day block intervals describe the reconstructed workflows. Because the daily composites combine forecasts with different horizons, they are not assigned a single lead day. We repeat the spring comparison without 30 May as an influence check \cite{project_task2_season}.
+
+\clearpage
+\section{Results}
+\subsection{Variable Selection and Representation}
+The exploratory three-family experiment used 1,458 common quality-controlled dates from 2022--2025. In 2025, the fixed OLS model using temperature, RH and rainfall achieved seasonal-baseline-relative MSE skills of 17.90\% for wind, 35.17\% for cloud and 62.47\% for sunshine (Figure~\ref{fig:representation}). In 2024, the broader predictor set improved skill by 3.14 percentage points for wind (paired 95\% CI: 0.56--5.80) and 2.69 points for cloud (0.37--5.61) \cite{project_selection}.
+
+In the separate five-family selection experiment, 2025 reconstruction of observed wind had seasonal-baseline-relative MSE skill of 17.9\% for F-selected OLS, 0.0\% for LASSO and 16.9\% for Bayesian model averaging. For minimum RH, the respective skills were 54.6\%, 46.7\% and 53.0\%. These are same-day observation reconstructions, with the outcome family excluded from its predictors. In the subsequent three-family comparison, LASSO also gave zero wind skill in 2024 and 2025. The differences illustrate sensitivity to the fitted method \cite{project_five_family,project_selection}. Bayesian sensitivity results also differ across specifications. These results support partial information coverage, but the additional inputs sometimes help. The outcomes are same-day station-observation proxies, not forecast errors. The experiment neither ranks the variables' importance nor establishes equivalence, complete representation of weather, or fairness between forecast providers. Fairness still depends on target alignment, coverage and forecast availability \cite{project_selection}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{variable_representation.png}
+\caption{Seasonal-baseline-relative MSE skill for reconstructing observed wind, cloud and sunshine using the three-family and broader predictor sets. Evaluation years are 2023--2025; results concern observations, not forecast accuracy. Source: representation experiment \cite{project_selection}.}
+\label{fig:representation}
+\end{figure}
+
+\subsection{Task 1(a): Forecast Stability and Accuracy}
+
+\subsubsection{Temperature}
+Using the latest archived bulletin per issue day for each target date in 2022--2025, maximum-temperature mean absolute error (MAE) at HKO Headquarters rose from 0.950~$^\circ$C at lead~1 ($n=1{,}460$) to 1.794~$^\circ$C at lead~9 ($n=1{,}451$). Minimum-temperature MAE rose from 0.689 to 1.344~$^\circ$C (Figure~\ref{fig:temp_accuracy}). Both errors nearly doubled, consistent with the expected decline in accuracy at longer leads. Maximum-temperature MAE was still 22.7\% lower than the 1991--2020 climatology at lead~9, compared with 59.0\% lower at lead~1 on the matched cases for each lead. Extending this comparison across Hong Kong would require a regional verification reference \cite{project_temp_accuracy,hko_nineday}.
+For adjacent archived bulletins issued at most 24 hours apart for the same target date, the mean absolute revision at later lead~1 was 0.150~$^\circ$C for maximum and 0.113~$^\circ$C for minimum temperature, including pairs with unchanged forecasts. On 1,454 matched target dates, minimum-temperature revisions averaged 0.007~$^\circ$C smaller at leads~1--3 than at leads~7--8 (95\% CI for near minus far: $-0.014$ to $-0.001$~$^\circ$C). The maximum-temperature difference was $-0.005$~$^\circ$C (95\% CI: $-0.012$ to $0.003$~$^\circ$C). The expected reduction in revision size is supported for minimum temperature under this pairing rule, while the result for maximum temperature is inconclusive \cite{project_temp_revision_size}. Among the 4,080 pairs in which the maximum-temperature forecast changed, 62.5\% of revisions reduced absolute error against the same Headquarters observation (95\% CI: 61.3--63.9\%), 35.3\% increased it and 2.2\% left it unchanged. A changed maximum-temperature forecast therefore improved more often than it worsened in this archived sample \cite{project_temp_revision_gain}.
+
+The two-day-lag persistence comparison was also favourable on matched Headquarters cases. Its historical publication availability remains unverified. Across pooled leads and dates, maximum-temperature bias was $-0.216\,^\circ$C (95\% seven-day block CI: $-0.355$ to $-0.089$), an average underforecast over the sample \cite{project_findings}.
+
+In a descriptive Headquarters supplement, giving each of the nine leads equal weight, annual maximum-temperature MAE was 1.39, 1.48, 1.36 and 1.26~$^\circ$C in 2022--2025. It was 1.69~$^\circ$C in spring and 1.18~$^\circ$C in summer when seasons were pooled across years. Minimum-RH MAE was 8.28 versus 5.64 percentage points in those seasons. Maximum-RH MAE was 6.84 points in autumn and 4.19 in summer. These descriptive differences do not establish a long-term improvement: the weather mix and difficulty can vary between years \cite{project_temp_season}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{temperature_accuracy.png}
+\caption{Headquarters temperature accuracy by forecast lead. MAE and RMSE are shown for maximum and minimum temperature; target dates are in 2022--2025. Source: project temperature accuracy analysis \cite{project_temp_accuracy}.}
+\label{fig:temp_accuracy}
+\end{figure}
+
+\subsubsection{Relative Humidity}
+Against provisional daily observations at HKO Headquarters in 2022--2025, mean absolute error rose from 4.587 to 6.211 percentage points for maximum relative humidity (RH) and from 5.351 to 8.868 percentage points for minimum RH between leads~1 and~9. The larger endpoint errors at longer leads follow the expected decline in point forecast accuracy \cite{project_temp_accuracy}. For the separate regional analysis, the verification range runs from the lowest to the highest sampled RH across 26 stations on the same 89 complete days in 2025. The mean larger endpoint error (Hausdorff distance) was 15.66 percentage points at leads~1--3 and 19.21 at leads~7--9, a difference of 3.55 percentage points (95\% calendar-block CI: 2.22--4.90 points lower at the shorter leads). Mean endpoint error and interval overlap supported the same near-term advantage (Figure~\ref{fig:rh_sensitivity}). This conclusion describes agreement with the sampled regional range \cite{project_rh}.
+
+For adjacent archived bulletins issued at most 24 hours apart for the same target date, the larger of the two changes in the forecast endpoints averaged 0.59 percentage points at later leads~1--3 and 0.90 at later leads~7--8. The mean revision size was therefore 0.31 percentage points smaller near the target date (95\% calendar-block CI: 0.09--0.55 points smaller), with the same direction under the other two measures. Across the 317 pairs where at least one forecast endpoint changed, revisions reduced discrepancy with the observed range on average under all three measures. With each of the 88 dates with a changed pair weighted equally, the improvement rate was 48.9\% under Hausdorff distance, 56.5\% under mean endpoint error and 56.9\% under overlap loss. Hausdorff and mean endpoint error agreed on improvement, deterioration or a tie in 61.3\% of cases under the same weighting. An update can improve one endpoint while leaving the larger endpoint error unchanged, so whether a majority of changed forecasts improved depends on the scoring rule \cite{project_rh}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{rh_sensitivity.png}
+\caption{RH interval discrepancy by lead under the original Hausdorff metric and two sensitivity metrics, on the same 26-station reference and 89 dates in 2025. Shading shows 95\% calendar-block intervals. Source: RH sensitivity supplement \cite{project_rh}.}
+\label{fig:rh_sensitivity}
+\end{figure}
+\FloatBarrier
+
+\subsubsection{Significant-Rain Probability}
+The published Probability of Significant Rain (PSR) bands overstated the observed frequency for \emph{Medium Low} and \emph{Medium} under the 22-gauge proxy. The analysis matched 11,249 forecasts on 1,255 target dates in 2022--2025 and defined a proxy event as at least 10~mm of area-weighted daily rainfall across the gauges. For \emph{Medium Low}, the event occurred in 16.11\% of 1,589 cases (95\% CI: 12.53--19.26\%) against a published band of 30--44\%. For \emph{Medium}, it occurred in 38.44\% of 900 cases (95\% CI: 32.26--44.68\%) against a band of 45--54\%. Even the lower ends of the published bands were 13.89 and 6.56 percentage points above the corresponding observed frequencies. Both shortfalls persisted when all 22 gauges were weighted equally (Figure~\ref{fig:psr}). A separate Headquarters-gauge sensitivity also fell below the bands: Medium Low occurred in 17.78\% of 1,957 cases and Medium in 32.65\% of 1,127 cases. Its eligible cases differ from the complete 22-gauge sample, so it is not a paired comparison \cite{project_psr,hko_nineday}.
+
+As expected, observed frequencies rose with every step up the category scale, from 2.50\% for \emph{Low} to 73.42\% for \emph{High} (474 cases). The categories therefore distinguished lower- from higher-risk cases in this sample. The point estimates for \emph{Low}, \emph{Medium High} and \emph{High} were within their bands. This conclusion depends on using the gauge-based event to represent significant rain. Assessing calibration against HKO's own territory-wide event would require a matching record of its occurrence \cite{project_psr,hko_nineday}.
+
+The three decision thresholds show a trade-off between detecting proxy events and raising false alarms. The Medium-or-higher rule gave 943 true positives, 880 false positives, 452 false negatives and 8,974 true negatives. Its hit rate, false alarm ratio and false positive rate were 67.60\%, 48.27\% and 8.93\%, respectively. For Medium High or higher, the corresponding counts were 597, 326, 798 and 9,528, and the rates were 42.80\%, 35.32\% and 3.31\%. For High only, the counts were 348, 126, 1,047 and 9,728, and the rates were 24.95\%, 26.58\% and 1.28\%. All counts concern forecast cases, with several cases potentially sharing a target date \cite{project_psr}.
+
+The Brier score was 0.0923 when each probability band was coded by its midpoint. Compatible per-case band bounds were 0.0551--0.1651; these are not confidence intervals. Neither the midpoint coding nor the bounds represent published case-specific probabilities \cite{project_psr}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{psr_reliability.png}
+\caption{Observed event frequency by PSR category for the area-weighted and unweighted 22-gauge proxies. Horizontal bars show published bands; vertical bars show 95\% target-date cluster intervals. Source: project significant-rain probability analysis \cite{project_psr}.}
+\label{fig:psr}
+\end{figure}
+
+\subsubsection{Numerical Grid Rainfall}
+The daily totals reconstructed from successive HKO grid nowcasts had lower mean absolute error than a forecast of zero rain on the 308 days with complete grid coverage and numeric Headquarters gauge readings. MAE was 5.578~mm (95\% block CI: 2.695--9.255~mm) for the reconstruction and 7.753~mm for the zero-rain baseline on the same days. The estimated reduction of 2.175~mm was in the expected direction if the grid added information about rainfall amounts. Its paired 95\% interval ($-1.229$ to 5.230~mm) spans both larger and smaller errors than the baseline, so the evidence for an improvement remains inconclusive \cite{project_rain_findings}.
+
+The modest average bias of $-1.221$~mm (95\% CI: $-4.159$ to 2.182~mm) conceals large errors in both directions (Figure~\ref{fig:hko_rain}). On 30 May, the reconstruction gave 393.384~mm while the gauge recorded 6.4~mm. On 5 August, it gave 161.442~mm while the gauge recorded 368.9~mm. The 30 May case alone accounted for 63.6\% of the total squared error. Omitting it as an influence check reduced RMSE from 27.640~mm (95\% block CI: 9.807--43.563~mm) to 16.693~mm. An independent download reproduced the archived values for that day, and the primary result retains them. This sensitivity shows why low average bias provides limited assurance about the accuracy of individual daily totals \cite{project_rain_findings}.
+
+The reconstruction covered 360 of 365 days in 2025. One of the five incomplete days, 24 September, had 170.1~mm at Headquarters, so the complete-case scores leave out at least one heavy-rain day. The results describe daily totals assembled from several forecast horizons at a nearby grid cell and verified against one point gauge. A conclusion about performance on heavy-rain days would need broader coverage of those days, and fixed-lead accuracy would require verification at each lead \cite{project_rain,project_rain_findings}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{hko_grid_daily.png}
+\caption{Reconstructed HKO grid daily rainfall and Headquarters gauge observations in 2025, with daily errors. The mixed-horizon series is a spatial proxy; incomplete and Trace days are handled separately. Source: grid rainfall replay \cite{project_rain_findings}.}
+\label{fig:hko_rain}
+\end{figure}
+
+\subsection{Task 1(b): Factors Associated with Forecast Performance}
+
+\textbf{Coastal distance.} Coastal distance showed the most consistent association across the temperature and RH comparisons. The same HKO bulletin matched near-coast stations more closely than inland stations in the sampled networks (Table~\ref{tab:factor_ci}). For RH, the inland discrepancy averaged 2.48 percentage points more than the near-coast discrepancy (95\% date-block CI: 1.36--3.62). The direction was the same at each of the nine leads and after omitting any one inland or near-coast station. The comparison uses 24 stations on 89 common dates in 2025 and describes how well the public forecast represents conditions at those stations \cite{project_geography_rh,project_geography_report}.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{p{0.50\textwidth}rr}
+\hline
+Contrast and target & Difference & 95\% CI \\
+\hline
+RH coast: inland $>$2 km minus near $\leq$0.5 km & 2.48 pp & [1.36, 3.62] \\
+RH development: low minus high, 500 m & 0.56 pp & [$-$0.17, 1.32] \\
+RH development: low minus high, 1 km & 1.18 pp & [0.33, 2.02] \\
+RH terrain: flat minus slope, 300 m & 1.33 pp & [0.82, 1.90] \\
+RH terrain: flat minus slope, 500 m & 1.76 pp & [1.07, 2.48] \\
+Tmax coast: lowland raw, 2025 D3 & 0.771 $^\circ$C & [0.585, 0.954] \\
+Tmax coast: lowland adjusted, 2025 D3 & 0.381 $^\circ$C & [0.241, 0.525] \\
+Tmin coast: lowland raw, 2025 D3 & 0.755 $^\circ$C & [0.488, 1.033] \\
+Tmin coast: lowland adjusted, 2025 D3 & 0.468 $^\circ$C & [0.301, 0.653] \\
+Tmax coast: all elevations, 2025 D3 & 1.799 $^\circ$C & [1.656, 1.948] \\
+Tmax elevation: 50--$<$300 m minus $<$20 m & $-$0.252 $^\circ$C & [$-$0.328, $-$0.165] \\
+Tmin development: low minus high, narrow & 0.317 $^\circ$C & [0.285, 0.352] \\
+Tmin development: low minus high, broad & $-$0.341 $^\circ$C & [$-$0.401, $-$0.280] \\
+\hline
+\end{tabular}
+\caption{Selected exploratory differences in mean forecast discrepancy. RH uses Hausdorff distance in percentage points. Temperature uses MAE; coastal contrasts are inland minus near-coast. The elevation and temperature-development comparisons use 2022--2025 D3 lowland station pairs; narrow and broad development definitions create different groups. Intervals are conditional on the selected station networks \cite{project_geography_rh,project_geography_report}.}
+\label{tab:factor_ci}
+\end{table}
+
+\textbf{Coastal distance.} For day-3 temperature forecasts at the 29 lowland stations in 2025, adjusting for station--Headquarters temperature differences estimated from 2022--2024 reduced the inland-minus-near-coast MAE gap from 0.771 to 0.381~$^\circ$C for daily maxima and from 0.755 to 0.468~$^\circ$C for daily minima. Both adjusted gaps remained positive. The smaller point estimates suggest that typical local temperature differences account for part of the raw gap. The intervals in Table~\ref{tab:factor_ci} quantify each gap separately. Adding three mountain stations increased the raw maximum-temperature gap to 1.799~$^\circ$C, showing that its size is sensitive to the elevation mix. For the separately derived PSR-category rainfall-amount proxy, the lowland inland-minus-near-coast MAE difference was inconclusive (0.385~mm, 95\% CI: $-1.362$ to 2.036~mm, three inland and six near-coast stations) \cite{project_geography_report}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{factor_coastal_20261202.pdf}
+\caption{Coastal-distance contrasts for temperature, rainfall and relative humidity. Temperature uses 2025 lead-3 station-pair MAE before and after the historical station--Headquarters offset; rainfall is a research-derived PSR-category amount proxy, not a native HKO numerical forecast. RH uses 24 stations on 89 common dates in 2025, pooled over leads 1--9. Bars show 95\% date-block intervals; station networks differ by variable \cite{project_geography_report,project_geography_rh}.}
+\label{fig:factor_coastal}
+\end{figure}
+\FloatBarrier
+
+\textbf{Urbanisation.} Development results were sensitive to how stations were grouped. For RH, the low-minus-high development contrast was inconclusive at 500~m and positive at 1~km. For minimum temperature, the corresponding contrast changed from $+0.317$ to $-0.341$~$^\circ$C when the land-use definition changed. For the same rainfall-amount proxy, the low-development group had 0.987~mm lower MAE than the high-development group (95\% CI: 0.146--2.008~mm lower, four versus six stations). These results describe the particular station groups and rainfall model used \cite{project_geography_rh,project_geography_report}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{factor_urban_20261202.pdf}
+\caption{Urbanisation contrasts for temperature, the derived rainfall amount proxy and regional RH. Temperature uses 2022--2025 lead-3 lowland cases, rainfall uses the 2025 lead-3 test, and RH uses 89 complete dates in 2025 pooled across leads. Restrictive and broad land-use definitions and buffer radii change the station groups. Bars show 95\% date-block intervals \cite{project_geography_report,project_geography_rh}.}
+\label{fig:factor_urban}
+\end{figure}
+\FloatBarrier
+
+\textbf{Elevation.} Within the lowland sample, the 50--below-300~m group had a lower maximum-temperature MAE than the group below 20~m, so the results give no consistent elevation gradient across lowland stations. For RH, some elevation groups lack stations with reconstructable RH observations. In particular, the available sample contains no high-elevation stations. The stations therefore cannot be divided into the three predefined elevation groups, and we cannot draw a conclusion about RH discrepancy across those groups \cite{project_geography_rh,project_geography_report}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{factor_elevation_20261202.pdf}
+\caption{Lowland elevation contrasts for temperature and the derived rainfall amount proxy, compared with stations below 20 m. Temperature uses 2022--2025 lead-3 cases and rainfall uses the 2025 lead-3 test. Bars show 95\% date-block intervals. RH cannot be compared across the predefined elevation groups because high-elevation observations are unavailable \cite{project_geography_report,project_geography_rh}.}
+\label{fig:factor_elevation}
+\end{figure}
+\FloatBarrier
+
+\textbf{Terrain.} For RH, flat sites had larger discrepancies than slope sites using both the 300~m and 500~m terrain measures. All four inland stations were also classified as flat under the 300~m definition, so those comparisons cannot isolate a terrain association from a coastal one \cite{project_geography_rh,project_geography_report}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{factor_terrain_20261202.pdf}
+\caption{Terrain contrasts for temperature, rainfall and regional RH. Temperature and rainfall panels compare station-pair outcomes during 2022--2025 at lead 3; the rainfall panel shows observed rainfall differences, not forecast errors. RH shows the flat-minus-slope Hausdorff difference in 2025 across leads 1--9. Bars show 95\% date-block intervals; coastal and terrain groups overlap \cite{project_geography_report,project_geography_rh}.}
+\label{fig:factor_terrain}
+\end{figure}
+\FloatBarrier
+
+\subsubsection{Tropical Cyclone Conditions}
+HKO forecast errors were generally higher on tropical cyclone warning days, although the size and precision of the differences varied with the outcome (Figure~\ref{fig:task1b_cyclone}). In the pooled summer and autumn comparison, 103 warning and 629 non-warning target dates contributed nine leads each. Warning-day MAE was higher by $0.21^\circ$C for maximum temperature (95\% CI: $0.005$ to $0.432^\circ$C) and $0.18^\circ$C for minimum temperature ($0.048$ to $0.325^\circ$C). Mean RH range error rose from 8.26 to 9.99 percentage points (difference $1.73$, 95\% CI: $0.21$ to $3.48$). Successive forecasts also revised maximum temperature by $0.08^\circ$C more and minimum RH by 0.50 percentage points more on warning days.
+
+For significant rain, 90 warning and 501 non-warning target dates passed the 22-gauge coverage checks. Across summer and autumn, the midpoint Brier score increased from 0.114 to 0.193. The \emph{Medium High}-or-higher rule had a higher estimated hit rate (49.1\% versus 34.7\%), a higher false-positive rate (15.0\% versus 4.4\%) and lower overall accuracy (70.6\% versus 87.1\%). The proxy event was more common on warning days (40.0\% versus 14.7\%). The higher event frequency and false-positive rate help explain why better detection coincided with lower accuracy. The accuracy and Brier score gaps were larger in autumn than in summer, and their summer intervals included zero. The Brier score increased under both alternative probability-band endpoint codings as well \cite{project_psr}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth,height=0.48\textheight,keepaspectratio]{task1b_tropical_cyclone.pdf}
+\caption{HKO forecast verification on warning and non-warning days by season. The nine-day temperature, relative humidity (RH) and significant-rain panels cover 2022--2025 and compare the same forecast leads. The separate grid rainfall panel covers 2025 only. Whiskers show 95\% seven-day block intervals for each group. pp denotes percentage points.}
+\label{fig:task1b_cyclone}
+\end{figure}
+
+The separate 2025 grid rainfall MAE was 8.71~mm on 22 summer warning days versus 10.51~mm on 67 non-warning days. In autumn it was 9.89~mm on 16 warning days versus 2.10~mm on 58 non-warning days. Both difference intervals included zero. The autumn comparison excludes 24 September during Ragasa, when the Headquarters gauge recorded 170.1~mm and the archived HKO composite was incomplete \cite{project_rain_findings,hko_tc_annual}.
+
+Matching within year and month, or using the 800~km best-track definition, preserved the pooled direction of the temperature, RH and PSR score changes. The location of a best-track fix is a retrospective sensitivity check. Cyclone passages span multiple days, and the observed associations can reflect differences in weather and archive coverage across the two groups \cite{hko_tc_besttrack}.
+
+\textbf{Other weather conditions.} A separate exploratory temperature analysis compared observed conditions within lead and season strata. Maximum-temperature absolute error was 0.256~$^\circ$C higher on days with at least 10~mm at Headquarters than on drier days (95\% calendar-block CI: 0.016--0.505; 5,418 common-support forecast cases). It was 0.281~$^\circ$C higher when the absolute day-to-day temperature change reached at least $2^\circ$C (95\% CI: 0.162--0.408; 7,639 cases). These are retrospective associations and are separate from the warning-day comparison. The fixed station-panel join limits coverage \cite{project_weather_factors}.
+
+\subsection{Task 2(a): Benchmark Generality and Fairness}
+The proposed protocol separates the verification target and alignment rules from the identity of the forecast provider. In principle, another deterministic or human-adjusted product can enter when its output can be mapped to the specified variable, location and valid window, and its provenance and selection rule are available. The 2025 case studies demonstrate such mapping for HKO and GFS temperature and rainfall, including alternative spatial extraction methods. They show that the procedure can be applied to these products under stated assumptions; they do not establish that most existing models or future agents have been validated against it \cite{project_benchmark,project_temperature}.
+
+The protocol identifies, but cannot automatically eliminate, incompatible targets, unresolved historical availability and differences between station and grid support. Products producing probabilities, ensembles, warnings or different variables require appropriate observations and scoring modules. A new AI forecasting agent also requires checks on data provenance and possible training-period overlap. If a product cannot be aligned, it should be reported as a proxy or not comparable rather than forced into a numerical ranking. Further products, periods and locations, as well as tests of missing data and temporal alignment, are needed to evaluate the framework's broader generality \cite{project_benchmark}.
+
+\subsection{Task 2(b): HKO and GFS Case Studies}
+
+\subsubsection{Temperature}
+In the retrospective 2025 comparison at HKO Headquarters, HKO had lower mean absolute error than GFS for both daily maximum and minimum temperature at every lead from~1 to~7 (Figure~\ref{fig:gfs}). Each variable had 2,555 matched date-and-lead cases using the same Headquarters observations and the same midnight-to-midnight Hong Kong day. Compared with bilinear GFS, HKO's MAE was 1.188 versus 2.853~$^\circ$C for daily maxima and 0.868 versus 1.082~$^\circ$C for daily minima. The paired GFS-minus-HKO difference was 1.665~$^\circ$C for maxima (95\% block CI: 1.410--1.908~$^\circ$C) and 0.215~$^\circ$C for minima (0.121--0.311~$^\circ$C). The much larger gap for daily maxima shows why the two temperature outcomes need separate scores \cite{project_temperature}.
+
+Changing only the way GFS temperatures were mapped to Headquarters reduced maximum-temperature MAE by 0.157~$^\circ$C when bilinear interpolation replaced the nearest grid point (95\% CI: 0.126--0.185~$^\circ$C lower). For minimum temperature, the estimated difference was 0.025~$^\circ$C higher with bilinear interpolation (95\% CI: $-0.004$ to 0.054~$^\circ$C for bilinear minus nearest), so the choice between the two mappings was inconclusive for minima. Both spatial mappings yielded higher MAE than HKO for each variable, so the spatial choice changed the size of the maximum-temperature gap while preserving the ranking \cite{project_temperature}.
+
+The comparison aligns the target day and observation site. The GFS daily extrema were estimated from three-hourly outputs, and the retrospective selection used GFS runs initialised at 08:00~HKT and HKO bulletins selected using a 14:00~HKT cutoff. These rules yield forecasts of different ages. The archive provides no verified example of both products being available at the same decision time. The result supports a ranking for this retrospective scenario. A ranking at a common operational decision time would require historical availability records for both products and comparable daily extrema \cite{project_temperature}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{gfs_accuracy.png}
+\caption{HKO and GFS temperature error by lead in the 2025 Headquarters retrospective scenario. GFS extrema are reconstructed from sampled trajectories. Source: Task 2(b) case study \cite{project_temperature}.}
+\label{fig:gfs}
+\end{figure}
+
+\subsubsection{Temperature Revision Comparison}
+The temperature case study also asks whether successive forecasts became more accurate, rather than considering final accuracy alone. Each variable has 2,190 common revision opportunities across the six successive lead transitions. For maximum temperature, HKO changed its displayed value in 27.6\% of opportunities, compared with every bilinear GFS estimate. The raw rates are affected by reporting precision: HKO values are integers and GFS values retain decimals. Using a change of at least $1^\circ$C, the corresponding rates were 27.6\% and 15.3\%. Thus a numerical change is not, by itself, evidence of a meaningful difference in stability \cite{project_temperature}.
+
+Both products had positive mean maximum-temperature RevisionGain in this sample, including unchanged opportunities. The paired bilinear-GFS-minus-HKO difference was $-0.024^\circ$C per opportunity (95\% seven-day block CI: $-0.048$ to $0.004$), so the average gain difference was inconclusive. For minimum temperature, the corresponding difference was $+0.025^\circ$C (95\% CI: $0.004$ to $0.047$), favouring GFS on this gain measure. A larger gain can partly reflect a larger initial error and does not imply a lower final error. These comparisons remain conditional on the retrospective selection and reconstruction rules described above \cite{project_temperature}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{task2_temperature_revision_gain.png}
+\caption{Mean temperature RevisionGain per matched daily opportunity at Headquarters in 2025, including unchanged forecasts. Error bars are 95\% seven-day block intervals for each product; paired gain differences are reported in the text. Nearest and bilinear are alternative GFS mappings. Historical availability and equal forecast age remain unverified \cite{project_temperature}.}
+\label{fig:task2_revision_gain}
+\end{figure}
+\FloatBarrier
+
+\subsubsection{Rainfall}
+Neither rainfall workflow showed a clear overall accuracy advantage in the 2025 comparison at HKO Headquarters. On the same 308 days with numeric gauge totals and complete forecasts, HKO had the lowest mean absolute error (MAE) at 5.578~mm, compared with 6.666~mm for nearest-grid GFS and 6.665~mm for bilinear GFS. The paired nearest-grid GFS-minus-HKO MAE difference was 1.088~mm (95\% block CI: $-2.166$ to 3.468~mm). The corresponding interval for bilinear GFS also included zero. The evidence therefore leaves the difference in average absolute error inconclusive \cite{project_benchmark_rainfall}.
+
+RMSE, which gives greater weight to large errors, ranked the workflows differently. It was 27.640~mm for HKO, 24.413~mm for nearest-grid GFS and 24.483~mm for bilinear GFS (Figure~\ref{fig:gfs_rain}). The ranking was sensitive to 30 May, when the HKO reconstruction was 393.384~mm and the gauge recorded 6.4~mm. Omitting that date as an influence check reversed the ranking. HKO RMSE fell to 16.693~mm, compared with 24.453~mm and 24.522~mm for the two GFS methods. The primary comparison retains that date \cite{project_benchmark_rainfall}.
+
+Bilinear interpolation changed GFS MAE by less than 0.001~mm relative to the nearest grid point (95\% paired CI: $-0.107$ to 0.114~mm). This comparison gives no clear accuracy advantage to either spatial mapping at Headquarters. The two workflows both estimate rainfall over the same Hong Kong day, using successive HKO nowcasts or successive GFS runs. The HKO reconstruction used archived capture times to select eligible forecasts, while the GFS reconstruction used model initialization times. The resulting scores therefore compare two workflows with different selection rules and horizons. Assessing forecasts at equal lead or at a common decision time would require matching those conditions and verifying when each forecast was available \cite{project_benchmark_rainfall}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.94\textwidth]{gfs_rain_workflow.png}
+\caption{2025 daily rainfall workflows against the Headquarters gauge: HKO grid, GFS nearest grid and GFS bilinear interpolation. The composites mix forecast horizons and use different selection policies. Source: rainfall workflow case study \cite{project_benchmark_rainfall}.}
+\label{fig:gfs_rain}
+\end{figure}
+
+\FloatBarrier
+\subsubsection{Seasonal Performance and Error Diagnostics}
+At HKO Headquarters in 2025, HKO had lower daily maximum-temperature MAE than bilinear GFS in every season (Figure~\ref{fig:task2b_seasonal}). The comparison used the same 365 dates at each of leads 1--7. Averaged over those leads, the GFS-minus-HKO gap was $0.82^\circ$C larger in spring than in winter (95\% block CI: $0.15$ to $1.46^\circ$C) and $0.70^\circ$C larger in summer than in winter ($0.30$ to $1.10^\circ$C). Both 14-day block intervals also excluded zero. The gaps for daily minimum temperature were smaller, and the pooled winter and summer intervals included zero \cite{project_task2_season}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{task2b_seasonal_temperature.pdf}
+\caption{Seasonal temperature MAE gaps by lead at Headquarters in 2025. Positive values indicate lower HKO error. Shading gives pointwise 95\% intervals from paired seven-day calendar-block resampling. The vertical scales differ between panels.}
+\label{fig:task2b_seasonal}
+\end{figure}
+
+GFS underprediction of daily maxima accounted for most of the gap (Figure~\ref{fig:task2b_diagnostics}). Its mean signed error was $-3.29^\circ$C in spring and $-2.06^\circ$C in winter. The seasonal pattern persisted when we changed the grid mapping or used only the three-hourly samples within each Hong Kong day \cite{project_task2_season}.
+
+Within seasons, 20 percentage points more observed mean cloud cover was associated with a $0.61^\circ$C smaller maximum-temperature MAE gap (95\% block CI: $0.45$ to $0.83^\circ$C smaller), after adjustment for the absolute day-to-day change in observed maximum temperature. The cloud-cover result is exploratory and leaves the physical mechanism unresolved \cite{project_task2_season}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{task2b_temperature_diagnostics.pdf}
+\caption{Contributions to the seasonal maximum-temperature MAE gap and exploratory associations with observed weather. The regression controls for season; horizontal bars show paired calendar-block 95\% intervals.}
+\label{fig:task2b_diagnostics}
+\end{figure}
+
+\paragraph{Seasonal rainfall.}
+Of the 308 shared numeric rainfall dates, 89 were in summer. On those dates, HKO's daily rainfall workflow had $6.61$~mm lower MAE than bilinear GFS (95\% block CI: $2.77$ to $10.91$~mm). The other seasonal intervals included zero, and omitting 30 May reversed the direction of the spring estimate (Figure~\ref{fig:task2b_rain_seasonal}). The main estimate includes 30 May. The 24 September heavy-rain case was excluded because the HKO composite was incomplete \cite{project_task2_season}.
+
+These findings describe a retrospective comparison at one station in one year. Historical forecast availability at a common decision time remains unverified, and the rainfall workflows combine different forecast horizons \cite{project_temperature,project_benchmark_rainfall}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{task2b_seasonal_rainfall.pdf}
+\caption{Seasonal GFS-minus-HKO daily rainfall MAE gaps at Headquarters, with 95\% calendar-block intervals. Positive values indicate lower HKO MAE. The final row omits 30 May from the spring sample as a sensitivity check.}
+\label{fig:task2b_rain_seasonal}
+\end{figure}
+\FloatBarrier
+
+\subsection{Summary of Approaches and Outcomes}
+The analyses do not all answer the same question. Table~\ref{tab:approach_summary} places the main findings alongside results that were inconclusive or could not be established. Further subgroup and sensitivity outputs are retained in the cited project analyses.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{p{0.21\textwidth}p{0.34\textwidth}p{0.33\textwidth}}
+\hline
+Question / approach & Finding & Limit or unresolved result \\
+\hline
+HKO accuracy and revision & Temperature and RH discrepancy generally increased with lead; changed Tmax revisions more often improved than worsened error. & The decline in revision magnitude was inconclusive for Tmax; RH revision judgments depend on the interval loss. \\
+PSR and rainfall & PSR categories ordered proxy risk; grid rainfall provides a separate amount comparison. & Some proxy frequencies fell below published bands; grid rainfall's MAE advantage over zero was inconclusive. \\
+Variable representation & Several modelling methods recovered some same-day information beyond seasonality. & LASSO wind skill reached zero in two evaluation years; observation reconstruction is not forecast verification. \\
+Geographic factors & Coastal temperature and RH contrasts were observable in selected station networks. & Group characteristics overlap; RH observations do not support the three elevation groups. \\
+Weather conditions & Warning days had higher pooled temperature and RH errors, and lower significant-rain classification accuracy. & 2025 grid rainfall MAE differences were inconclusive. Warning status is retrospective. \\
+Benchmark and case studies & Common target and window enable a retrospective HKO--GFS comparison, including alternative spatial mappings and revisions. & Availability at a common decision time is unverified; rainfall does not establish a clear overall winner. IFS was a feasibility candidate, not a scored case. \\
+\hline
+\end{tabular}
+\caption{Main approaches, findings and limitations. Entries concern the specified products and samples, not all weather forecasts or all possible agencies.}
+\label{tab:approach_summary}
+\end{table}
+
+\clearpage
+\section{Discussion and Limitations}
+\subsection{Discussion}
+
+The first research question concerns both error size and its change with lead. At Headquarters, maximum-temperature MAE rose from 0.950 to 1.794~$^\circ$C between leads~1 and~9. Over the same leads, maximum-RH endpoint MAE rose from 4.587 to 6.211 percentage points, and minimum-RH endpoint MAE from 5.351 to 8.868. The point reference tests agreement with the corresponding Headquarters observation. The separate 26-station analysis asks how the public RH interval represents a sampled regional envelope: Hausdorff discrepancy averaged 15.66 points at leads~1--3 and 19.21 at leads~7--9. These are different targets, samples and losses, so their magnitudes should not be compared as if they measured the same error. Both analyses indicate poorer agreement at longer leads within their own settings \cite{project_temp_accuracy,project_rh}.
+
+The second question separates revision size from revision effectiveness. For temperature, the near-minus-far mean revision was smaller for minimum temperature by 0.007~$^\circ$C, but the interval for the maximum-temperature difference included zero. For regional RH, mean Hausdorff revision magnitude was 0.59 points at later leads~1--3 and 0.90 at leads~7--8. A smaller change does not itself show greater accuracy. Among changed maximum-temperature pairs, 62.5\% reduced absolute error. Changed regional RH revisions improved mean discrepancy under all three measures, but the date-weighted share judged to improve ranged from 48.9\% to 56.9\%. Using multiple losses reveals how the conclusion depends on whether one values the worst endpoint, both endpoints or interval overlap \cite{project_temp_revision_size,project_temp_revision_gain,project_rh}.
+
+The same public forecast represented some locations better than others. The most consistent geographic pattern was that the forecast matched near-coast stations more closely than inland stations for temperature and RH. Adjusting for typical station--Headquarters temperature differences narrowed the temperature gap, suggesting that part of the raw discrepancy reflects recurring differences between locations. The overlap between inland and flat sites makes the terrain result harder to interpret, and the development comparisons changed when the definitions changed which stations were grouped together \cite{project_geography_report,project_geography_rh}.
+
+The warning-day comparison showed larger pooled Headquarters temperature and RH errors. For significant rain, the alarm rule detected a larger share of proxy events on warning days, but also recorded more false positives per non-event. The differences in observed event frequency and in false positives help explain the lower overall classification accuracy. The separate grid rainfall amount analysis showed an inconclusive MAE difference in both seasons (Figure~\ref{fig:task1b_cyclone}).
+
+The third question compares the published PSR bands with observed frequencies. Under the area-weighted 22-gauge proxy, event frequency rose across the five categories, so the categories distinguished lower from higher proxy risk. For \emph{Medium Low}, the event occurred in 16.11\% of cases against a published 30--44\% band; for \emph{Medium}, it occurred in 38.44\% against 45--54\%. The other three point estimates fell within their bands. The multi-gauge average provides a reproducible regional proxy, but a 10~mm average is not necessarily HKO's official territory-wide event. These results therefore identify a mismatch with the proxy, not proven miscalibration against HKO's own event. The separate numerical rainfall comparison showed that a small mean bias can coexist with large errors on individual days when overestimates and underestimates offset one another. These findings address different uses of rainfall forecasts: knowing how likely a rainfall threshold is to be reached and estimating how much rain will fall \cite{project_psr,project_rain_findings}.
+
+Taken together, Task 1 explains why the benchmark needs more than a single accuracy score. Temperature and RH results depend on lead and reference; PSR depends on the event proxy; revisions can be small without being useful. Task 2 turns these lessons into a procedure: define the target first, then align products and observations before interpreting differences. The case studies test the procedure on particular products, not the claim that every future output can already be compared.
+
+The 2025 case studies show what a shared verification target makes possible. On the matched Headquarters cases, HKO had lower temperature MAE at every tested lead, with a larger advantage for daily maxima than minima. Neither rainfall workflow had a clear overall advantage. GFS had lower RMSE in the primary rainfall comparison, and omitting one exceptionally large HKO error as a sensitivity check reversed the ranking. The rainfall result illustrates why the benchmark specifies an error metric as well as a common observation, target window and forecast selection rule \cite{project_benchmark,project_temperature,project_benchmark_rainfall}.
+
+The seasonal temperature results led us to investigate why the GFS--HKO gap was more pronounced for daily maxima. For each 20-percentage-point increase in observed mean cloud cover, the adjusted maximum-temperature gap was $0.61^\circ$C smaller (95\% block CI: $0.45$ to $0.83^\circ$C smaller), controlling for season and day-to-day temperature change. This association does not establish a causal mechanism \cite{project_task2_season}. Independent work by Patel et al. found a pronounced diurnal cycle in GFS near-surface temperature errors during the 2019--2020 United States winter: under relatively clear conditions, forecasts were about $2^\circ$C too cool near the daytime high and about $1^\circ$C too warm near the nighttime low \cite{patel_gfs_diurnal}. This provides a plausible context for stronger daytime underestimation, rather than evidence that the same mechanism caused the Hong Kong result. The study used a different region, season and GFS version. Our three-hourly extrema reconstruction and station--grid differences could also affect the comparison. Forecast age and HKO's human adjustment remain additional explanations; a common availability cutoff and more finely sampled trajectories would be needed to assess their contribution. The rainfall comparison also changes with season and an influential case \cite{project_task2_season}.
+
+\subsection{Limitations}
+
+The findings depend on the verification reference. Headquarters observations describe conditions at one site, and the RH endpoint reports used there are provisional. The regional RH range represents the lowest and highest sampled readings across 26 stations, while the significant-rain proxy uses an area-weighted average across 22 gauges. A territory-wide accuracy or calibration assessment would require observations aligned with HKO's intended verification target \cite{project_temp_accuracy,project_rh,project_psr}.
+
+Coverage also limits which conditions the scores represent. The regional RH comparison used 89 complete days in 2025. The numerical rainfall comparison excluded an incomplete day on which Headquarters recorded 170.1~mm, and Trace observations were treated separately. The complete-case scores describe the days with usable forecasts and observations, with limited evidence about performance on heavy-rain days \cite{project_rh,project_rain_findings,project_benchmark_rainfall}.
+
+The HKO--GFS case studies aligned the Hong Kong target day and observation site. An operational comparison also requires knowing which forecasts were available at the same decision cutoff. The HKO records used in the temperature comparison were retrieved retrospectively, and GFS initialisation times do not establish historical publication times. The archive therefore supports the retrospective comparisons under the stated selection rules \cite{project_temperature,project_benchmark_rainfall}.
+
+Reconstruction choices introduce additional uncertainty. Daily GFS temperature extrema were estimated from three-hourly outputs, so extrema between samples may be missed. The rainfall workflows assembled daily totals from successive forecasts with different horizons and selection rules. The scores consequently reflect the daily estimates produced by these workflows, including their timing and spatial mapping, for one year at Headquarters \cite{project_temperature,project_rain_findings,project_benchmark_rainfall}.
+
+The regional RH envelope assumes that a public forecast range can be compared with extrema across the selected network. Ten-minute readings can miss intervening extrema, while requiring all 26 stations to be complete may select particular weather days. Hausdorff distance emphasises the larger endpoint error; overlap loss cannot distinguish the separation of disjoint intervals. Revision conclusions can therefore depend on the loss. The PSR proxy likewise depends on its gauge network, weights and 10~mm threshold. Its midpoint Brier score assumes point probabilities that HKO did not publish \cite{project_rh,project_psr}.
+
+The variable-selection experiment reconstructs same-day observations, rather than evaluating forecasts. Its findings depend on the selected station proxies, sample period, model and prior assumptions; correlated inputs can make selection unstable. The models and their sensitivities use related data, so agreement is not independent replication. Although evaluation follows earlier training periods, 2025 had already been explored in the wider project. The study cannot establish that the three families represent all weather information or guarantee a fair comparison between providers \cite{project_selection,project_five_family}.
+
+The geographic contrasts describe selected station groups, whose characteristics overlap. All four inland RH stations were classified as flat at the primary terrain scale, and the available RH sample cannot populate the three elevation groups. Date-block intervals condition on the station network and do not measure uncertainty from selecting stations. Land-use and terrain categories are proxies whose definitions affect comparisons. The exploratory factor comparisons are not a single prespecified test and were not adjusted for all subgroup searches; isolated intervals should be interpreted in that context. The cyclone comparisons condition on the target day's warning status. Consecutive dates from the same storm can remain dependent, and incomplete rainfall composites remove some warning days. The contrasts describe retrospective associations \cite{project_geography_report,project_geography_rh,hko_tc_annual}.
+
+Splitting half-hour rainfall windows assumes uniform rainfall within each interval; short, intense bursts may violate that assumption. A grid-cell estimate and a point gauge also have different spatial supports. The persistence reference uses a two-day lag but its historical observation availability was not verified. Finally, the benchmark case studies cover HKO and GFS at Headquarters in 2025; they do not validate the protocol for most existing systems or future agents. The proposed 30\% missingness rule has not been validated \cite{project_rain,project_temp_accuracy,project_benchmark}.
+
+\clearpage
+\section{Conclusion}
+
+Matching archived HKO forecasts to Hong Kong target dates, preserving issue and capture times, and using a reference specific to each variable made it possible to separate errors against observations from changes between bulletins. The database and documented analysis outputs support tracing those comparisons back to their inputs. The public product supplied temperature, relative humidity (RH) and significant-rain probability, with numerical rainfall evaluated separately. In the variable-selection experiment, temperature, RH and rainfall together recovered some information about observed wind, cloud and sunshine beyond seasonal patterns. Broader inputs improved some outcomes, so the results support this scope as partial coverage of observed weather information \cite{project_database,project_findings,project_selection}.
+
+At HKO Headquarters, mean absolute temperature errors nearly doubled between lead days~1 and~9, although maximum-temperature forecasts retained some skill over climatology at lead~9. Most changed maximum-temperature bulletins moved closer to the same observation. In the comparison of nearer and farther leads, minimum-temperature revisions became smaller on average and the corresponding maximum-temperature result was inconclusive. Headquarters RH endpoint errors also increased with lead. Against the 26-station RH range, shorter leads gave smaller discrepancies and smaller forecast revisions. Changed regional RH forecasts improved on average under all three scoring rules, with the share of individual revisions judged to improve varying by rule. The size of a revision and its benefit for accuracy thus answer separate questions \cite{project_temp_accuracy,project_temp_revision_size,project_temp_revision_gain,project_rh}.
+
+The significant-rain categories ordered observed risk from low to high under the area-weighted 22-gauge proxy. The observed frequencies for \emph{Medium Low} and \emph{Medium} fell below their published bands, and the \emph{Medium High}-or-higher threshold missed more than half of the forecast cases in which the proxy event occurred. The separate numerical rainfall reconstruction had a lower estimated MAE than predicting zero rain on complete Headquarters gauge days. The paired comparison was inconclusive, and the small mean bias concealed large errors on some individual days. These results describe the frequency of a proxy event and the accuracy of reconstructed rainfall amounts, respectively \cite{project_psr,project_rain_findings}.
+
+Coastal distance showed the most consistent geographic association for temperature and RH. The public forecast matched near-coast station observations more closely than inland ones, and accounting for typical station--Headquarters temperature differences narrowed the coastal gap. Overlapping terrain and coastal groups, changing development classifications, and limited high-elevation RH coverage constrain the other geographic conclusions. The separate local rainfall model gave an inconclusive coastal contrast and a development contrast specific to the selected station groups. The pooled summer and autumn comparison found larger Headquarters temperature and RH errors on warning days. Significant-rain classification accuracy was lower, while the 2025 grid rainfall MAE differences were inconclusive \cite{project_geography_rh,project_geography_report,hko_tc_annual}.
+
+The proposed benchmark demonstrates how products with different formats can be compared once the variable, location, valid window, observation and forecast selection rule are explicit. Matching the verification target makes the errors comparable on the selected cases, while documented forecast availability is needed to compare what users could have chosen at the same time. The approach can be extended to additional products when those products can meet the same target and evidence requirements \cite{project_benchmark,project_temperature,project_benchmark_rainfall}.
+
+In the matched 2025 Headquarters temperature case study, HKO had lower MAE than GFS at all seven leads, with a larger advantage for daily maxima than minima. Bilinear interpolation improved GFS maximum-temperature accuracy without reversing the ranking. In the rainfall case study, HKO had lower MAE and GFS had lower RMSE in the full sample. The paired MAE difference was inconclusive, and the RMSE ranking reversed in the sensitivity check excluding one exceptionally large HKO error. These comparisons support conclusions under the specified retrospective reconstruction and selection rules. An operational ranking would require verified availability at a common cutoff and comparable forecast targets \cite{project_temperature,project_benchmark_rainfall}.
+
+Future research can extend the seasonal and lead-time comparison to relative humidity when its matched results are available. Future work could test whether the observed cloud-cover association persists across additional years and stations, and compare products at a verified common decision cutoff \cite{project_task2_season}.
+
+\clearpage
+\addcontentsline{toc}{section}{References}
+\begin{thebibliography}{99}
+\bibitem{weatherbench2} Rasp, S., et al. (2024). WeatherBench 2: A benchmark for the next generation of data-driven global weather models. \emph{Journal of Advances in Modeling Earth Systems}, 16, e2023MS004019. \url{https://doi.org/10.1029/2023MS004019}
+\bibitem{patel_gfs_diurnal} Patel, R. N., Yuter, S. E., Miller, M. A., Rhodes, S. R., Bain, L., and Peele, T. W. (2021). The diurnal cycle of winter season temperature errors in the operational Global Forecast System (GFS). \emph{Geophysical Research Letters}, 48, e2021GL095101. \url{https://doi.org/10.1029/2021GL095101}
+\bibitem{li_lau_lee_2018} Li, X., Lau, N.-C., and Lee, T.-C. (2018). An observational study of the diurnal variation of precipitation over Hong Kong and the underlying processes. \emph{Journal of Applied Meteorology and Climatology}, 57, 1385--1402. \url{https://doi.org/10.1175/JAMC-D-17-0320.1}
+\bibitem{project_five_family} COMP3522 project. \emph{Five-Family Variable Selection: Source Notebook}. \url{https://github.com/JJChand/COMP3522/blob/main/analyses/15_variable_representation/code/research/task1_variable_selection.ipynb}. Real-data run summaries and outputs are retained in team working records.
+\bibitem{project_sources} COMP3522 project. \emph{Forecast Source Feasibility and Model Data Management}. \url{https://github.com/JJChand/COMP3522/tree/main/data_management/model_forecasts}
+\bibitem{hko_archive} DATA.GOV.HK. \emph{Historical Archive API}. \url{https://data.gov.hk/en/help/api-spec}
+\bibitem{noaa_gfs} NOAA. \emph{Global Forecast System Open Data}. \url{https://registry.opendata.aws/noaa-gfs-bdp-pds/}
+\bibitem{ecmwf_open} ECMWF. \emph{Open Forecast Data}. \url{https://www.ecmwf.int/en/forecasts/datasets/open-data}
+\bibitem{hko_pressure} Hong Kong Observatory. \emph{Introduction to Air Pressure (Part I)}. \url{https://www.hko.gov.hk/en/education/weather/meteorology-basics/00116-introduction-to-air-pressure-part-i.html}
+\bibitem{hko_rain_mechanisms} Hong Kong Observatory. \emph{The Rainstorm Development Mechanisms in Hong Kong}. \url{https://www.hko.gov.hk/en/education/weather/rain/00549-rainstorm-development-mechanisms.html}
+\bibitem{hko_api} Hong Kong Observatory. (2025). \emph{Open Data API Documentation}, version 1.13. \url{https://data.weather.gov.hk/weatherAPI/doc/HKO_Open_Data_API_Documentation.pdf}
+\bibitem{hko_nineday} Hong Kong Observatory. (n.d.). \emph{9-day Weather Forecast for Hong Kong}. \url{https://www.hko.gov.hk/en/wxinfo/currwx/fnd.htm?tablenote=true} (accessed 27 November 2026).
+\bibitem{hko_nwp} Hong Kong Observatory. (n.d.). \emph{Numerical Modelling for Weather Prediction in Hong Kong}. \url{https://www.hko.gov.hk/en/wservice/tsheet/nwp.htm} (accessed 27 November 2026).
+\bibitem{hko_formulation} Hong Kong Observatory. (n.d.). \emph{Formulation of Weather Forecasts}. \url{https://www.hko.gov.hk/en/education/weather/forecasting/00134-formulation-of-weather-forecasts.html} (accessed 27 November 2026).
+\bibitem{project_working_notes} COMP3522 team. \emph{Final Report Structure and Preliminary Analysis Notes}. Unpublished working notes. \url{https://chatgpt.com/space/page_bd8e54cc72d4819185bcd2b5379c7e68}
+\bibitem{hko_stations} Hong Kong Observatory. \emph{Meteorological Observation Stations}. \url{https://www.hko.gov.hk/en/cis/stn.htm}
+\bibitem{lands_coast} Lands Department. \emph{1:50,000 Topographic Map of Hong Kong}. \url{https://data.gov.hk/en-data/dataset/hk-landsd-openmap-b50k-topographic-map-of-hong-kong}
+\bibitem{pland_landuse} Planning Department. \emph{Land Utilization in Hong Kong: Raster Grids}. \url{https://www.pland.gov.hk/pland_en/resources/open_data/landu/index.html}
+\bibitem{lands_dtm} Lands Department. \emph{Key Features of the 5 m Digital Terrain Model}. \url{https://www.landsd.gov.hk/en/spatial-data/open-data/kf_dtm.html}
+\bibitem{project_cleaning} COMP3522 project. \emph{Forecast Revision Analysis and Data Cleaning}. \url{https://github.com/JJChand/COMP3522/tree/main/analyses/02_rq1_revisions}
+\bibitem{project_database} COMP3522 project. \emph{Database Agent Guide}. \url{https://github.com/JJChand/COMP3522/blob/main/DATABASE_AGENT_GUIDE.md}
+\bibitem{project_rain} COMP3522 project. \emph{HKO Headquarters Grid Rainfall Replay}. \url{https://github.com/JJChand/COMP3522/tree/main/analyses/09_hq_grid_nowcast}
+\bibitem{project_findings} COMP3522 project. \emph{Part 1: Executed Findings and Methods}. \url{https://github.com/JJChand/COMP3522/blob/main/analyses/PART1_FINDINGS.md}
+\bibitem{project_rh} COMP3522 project. \emph{RH Metric Sensitivity Supplement}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/05_rq4_accuracy_by_lead/results/rh_metric_sensitivity/README.md}
+\bibitem{project_psr} COMP3522 project. \emph{Significant-Rain Probability Against the 22-Gauge Rainfall Proxy}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/07_rq6_psr_calibration/results/findings.md}
+\bibitem{project_geography_report} COMP3522 project. \emph{Geographic Factors Report}. \url{https://github.com/JJChand/COMP3522/tree/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/14_geographic_factors_report}
+\bibitem{project_geography_rh} COMP3522 project. \emph{RH Geographic Factors Supplement}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/09_geographic_temperature/results/rh_geography_findings.md}
+\bibitem{project_geography} COMP3522 project. \emph{Geographic Temperature Analysis}. \url{https://github.com/JJChand/COMP3522/tree/main/analyses/09_geographic_temperature}
+\bibitem{project_selection} COMP3522 project. \emph{Variable Representation Supplement}. \url{https://github.com/JJChand/COMP3522/pull/11}
+\bibitem{project_benchmark} COMP3522 project. \emph{Forecast Benchmark and Case Studies}. \url{https://github.com/JJChand/COMP3522/tree/main/benchmark}
+\bibitem{project_task2_season} COMP3522 project. \emph{Task 2(b) Seasonal Forecast Comparison}. \url{https://github.com/JJChand/COMP3522/tree/3ae2afca7b9abe0a5e1bd82da935a6e4286459c6/benchmark/temperature_task2b_2025/seasonal_analysis}
+\bibitem{project_temperature} COMP3522 project. \emph{2025 HKO--GFS Temperature Comparison}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/benchmark/temperature_task2b_2025/README.md}
+\bibitem{hko_legco2024} Hong Kong Observatory. (2024). \emph{Examination of Estimates of Expenditure 2024--25: Controlling Officer's Reply}, reply EEB(E)217. \url{https://www.hko.gov.hk/en/abouthko/legco/files/sfc_2024_25_e.pdf}
+\bibitem{project_weather_factors} COMP3522 project. \emph{Conditions Associated with Temperature Errors and Revisions}. \url{https://github.com/JJChand/COMP3522/blob/main/analyses/08_rq7_error_factors/results/findings.md}
+\bibitem{project_temp_season} COMP3522 project. \emph{Headquarters Maximum Temperature and RH MAE by Year and Season}. \url{https://github.com/JJChand/COMP3522/tree/main/analyses/07_rq6_psr_calibration/results/rh_tmax_mae}
+\bibitem{project_temp_accuracy} COMP3522 project. \emph{Accuracy Across Lead Days and Reference Forecasts}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/05_rq4_accuracy_by_lead/results/findings.md}
+\bibitem{project_temp_revision_size} COMP3522 project. \emph{Successive Forecast Revisions}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/02_rq1_revisions/results/findings.md}
+\bibitem{project_temp_revision_gain} COMP3522 project. \emph{Are Forecast Revisions Useful?}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/04_rq3_revision_usefulness/results/findings.md}
+
+\bibitem{project_rain_findings} COMP3522 project. \emph{2025 Headquarters Grid Rainfall Replay: Findings}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/analyses/09_hq_grid_nowcast/results/findings.md}
+
+\bibitem{project_benchmark_rainfall} COMP3522 project. \emph{2025 HKO--GFS Daily Rainfall Workflow Comparison}. \url{https://github.com/JJChand/COMP3522/blob/c6e6ae7dba2f559bf5198727b3d6107fa6560448/benchmark/rainfall_daily_2025/README.md}
+
+\bibitem{hko_tc_annual} Hong Kong Observatory. \emph{Tropical Cyclone Annual Publications, 2022--2025}, Table 4.3 of each year. \url{https://www.hko.gov.hk/en/publica/pubtc.htm}
+\bibitem{hko_tc_besttrack} Hong Kong Observatory. \emph{Tropical Cyclone Best Track Data (Post Analysis), 2022--2025}. \url{https://data.gov.hk/en-data/dataset/hk-hko-rss-tropical-cyclone-best-track-data}
+\end{thebibliography}
+
+\clearpage
+
+
+\end{document}
